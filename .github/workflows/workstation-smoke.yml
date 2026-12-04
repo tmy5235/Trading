@@ -23,7 +23,13 @@ jobs:
         working-directory: frontend
       - name: Run Python verification suite
         run: python -m unittest discover -s tests
+      - name: Check voice lifecycle and build the dashboard
+        run: |
+          node --test tests/test_voice_frontend.mjs
+          (cd frontend && ./node_modules/.bin/vite build)
       - name: Run backtest browser smoke
         run: sh scripts/smoke-backtest.sh
       - name: Run offline workstation smoke test
         run: sh scripts/smoke-workstation.sh
+      - name: Run chart chat, voice and paper example browser tests
+        run: sh scripts/smoke-classroom.sh

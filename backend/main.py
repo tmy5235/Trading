@@ -10,7 +10,7 @@ from backend.classroom_decisions import ClassroomRequest
 from backend.chart_agent import ChartAgentRequest, run_chart_agent
 from backend.indicators import add_instances, add_sma, types_metadata, validate_windows
 from backend.indicator_store import create_instance, list_instances, update_instance
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Any
 from contextlib import closing, asynccontextmanager
 from backend.observations import connect
@@ -386,6 +386,12 @@ def automation_status():
     return history()
 
 
+@app.post('/api/automation/example')
+def run_paper_automation_example():
+    from backend.automation_example import run_example
+    return run_example()
+
+
 @app.post('/api/automation/start')
 def start_automation(request: AutomationStart):
     from backend.automation import start
@@ -451,6 +457,31 @@ def voice_session(request: VoiceSessionRequest):
     try: return create_session(request.decision_id, request.sdp)
     except ValueError as error: raise HTTPException(status_code=400, detail=str(error)) from error
     except RuntimeError as error: raise HTTPException(status_code=502, detail=str(error)) from error
+
+
+class QuestionRecording(BaseModel):
+    format: Literal['wav', 'mp3']
+    data: str = Field(min_length=1, max_length=6990508)
+
+
+class SpokenQuestion(BaseModel):
+    decision_id: str = Field(min_length=1, max_length=100)
+    question: str | None = Field(default=None, max_length=1500)
+    recording: QuestionRecording | None = None
+
+
+@app.post('/api/voice/question')
+def spoken_question(request: SpokenQuestion):
+    from backend.voice import answer_question
+    question = (request.question or '').strip()
+    if bool(question) == bool(request.recording):
+        raise HTTPException(status_code=422, detail='Enter one question or choose one recording.')
+    try:
+        return answer_question(request.decision_id, question, request.recording)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except RuntimeError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
 
 # Read-only synthetic watchlist coordination.
 from backend import watchlist

@@ -24,3 +24,5 @@ if ! node frontend/tests/classroom_smoke.mjs; then
   echo 'FAIL: classroom browser check'; cat "$fixture_dir/backend.log" "$fixture_dir/frontend.log"; exit 1
 fi
 node frontend/tests/chat_comparison.mjs
+node frontend/tests/voice_start_smoke.mjs
+node frontend/tests/automation_example_smoke.mjs

@@ -79,6 +79,7 @@ export default defineComponent({
       )),
       h('div', {class:'chat-suggestions'}, [
         h('button', {type:'button', disabled:props.busy, onClick:()=>send('Explain the chart signal rules.')}, 'Explain rules'),
+        h('button', {type:'button', disabled:props.busy, onClick:()=>send('Show my simulated account and recent activity.')}, 'Paper activity'),
         h('button', {type:'button', disabled:props.busy, onClick:()=>send(assessmentQuestion)}, 'Assess this chart'),
       ]),
       h('form', {class:'chat-composer', onSubmit:e=>{ e.preventDefault(); send(draft.value) }}, [

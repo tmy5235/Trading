@@ -145,4 +145,8 @@ p[role=status]:empty, p[role=alert]:empty { display: none; }
 .inline-details .indicator-panel { margin:0; }
 .account-details { overflow-x:auto; }
 .chart-legend.is-hidden { opacity:.45; }
+.spoken-question { display:grid; gap:.65rem; margin-top:1rem; }
+.spoken-question label { display:grid; gap:.25rem; }
+.spoken-question input, .spoken-question audio { width:100%; min-width:0; }
+.spoken-question button { justify-self:start; }
 @media(max-width:650px) { .chart-meta { align-items:flex-start; } .chart-actions { margin-left:0; flex-wrap:wrap; } }

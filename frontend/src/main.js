@@ -2,6 +2,7 @@ import { createApp, h, onMounted, onBeforeUnmount, ref } from 'vue'
 import './style.css'
 import { drawFrozenCapture } from './chart_capture.js'
 import { useVoice } from './voice.js'
+import SpokenQuestion from './spoken_question.js'
 import Watchlist from './watchlist.js'
 import Backtest from './backtest.js'
 import ChartChat, { assessmentQuestion, matchesCapture } from './chart_chat.js'
@@ -10,7 +11,7 @@ import { CandlestickSeries, HistogramSeries, LineSeries, createChart, createSeri
 createApp({
   setup() {
     const chartElement = ref(null), timeframe = ref('1m'), mode = ref('live')
-    const showSignals = ref(false), showSmas = ref(true), chatOpen = ref(false), automationOpen = ref(false)
+    const showSignals = ref(false), showSmas = ref(true), chatOpen = ref(false), automationOpen = ref(location.hash === '#paper-automation')
     const records = ref([]), selected = ref(''), hovered = ref(''), feed = ref('unknown'), transport = ref('connecting'), liveSource = ref('Yahoo Finance')
     const sourceTime = ref(null), observationId = ref(null), latestPrice = ref(null), observationSession = ref(null), receiptTime = ref(null), age = ref('unknown'), error = ref('')
     const options = ref([]), symbol = ref('AAPL'), start = ref(''), end = ref(''), replaySource = ref('recorded observations')
@@ -22,9 +23,10 @@ createApp({
     const lessonResult = ref(null), lessonImage = ref(''), lessonError = ref(''), lessonBusy = ref(false), lessonHistory = ref([])
     let lessonSelection = 0
     const automation = ref({state:{enabled:0},events:[]}), automationError = ref(''), automationWorking = ref(false)
+    const exampleTrade = ref(null), exampleWorking = ref(false), exampleError = ref('')
     let automationSeen = new Set(), automationQueue = Promise.resolve(), automationTimer, automationInitialized = false, automationOwner = null
     const voice=useVoice()
-    let replayScope = null, lastPaperRequest = null, paperTimer
+    let replayScope = null, lastPaperRequest = null, trackedPaperOrderId = null, paperTimer
     const shortInput = ref('2'), longInput = ref('3'), shortWindow = ref(2), longWindow = ref(3), windowError = ref('')
     const indicatorTypes = ref([]), instances = ref([]), newType = ref(''), newName = ref(''), settingInputs = ref({}), indicatorError = ref(''), editWindows=ref({})
     const instanceSeries = new Map(), colors = ['#8e44ad', '#c13d69', '#167d7f', '#724caa']
@@ -153,9 +155,19 @@ createApp({
       const response = await fetch('/api/paper/account')
       if (!response.ok) throw new Error('Could not load paper account')
       paper.value = await response.json()
+      if (trackedPaperOrderId !== null) {
+        const order = paper.value.orders.find(item => item.id === trackedPaperOrderId)
+        if (order) paperMessage.value = paperOrderMessage(order.status, order.reason, order.id)
+      }
+    }
+    function paperOrderMessage(status, reason, id) {
+      const detail = status === 'pending' ? 'Waiting for a later market observation to determine the fill.' :
+        status === 'filled' ? 'The simulated order filled.' : status === 'rejected' ? 'The simulated order was rejected.' : status
+      return `${detail}${reason ? ` ${reason}.` : ''}${id ? ` (order ${id})` : ''}`
     }
     async function submitPaper(action, retry = false) {
       if (paperBusy.value || stepBusy.value) return
+      if (!retry) trackedPaperOrderId = null
       if (!retry && mode.value === 'replay' && !replayScope) { paperMessage.value = 'Start a replay before submitting an order.'; return }
       if (!retry && (action === 'buy' || action === 'sell') && (!/^[0-9]+$/.test(paperQty.value) || !Number.isSafeInteger(Number(paperQty.value)) || Number(paperQty.value) <= 0)) {
         paperMessage.value = 'Quantity must be a positive whole number.'; return
@@ -166,7 +178,8 @@ createApp({
         const response = await fetch('/api/paper/action', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(lastPaperRequest)})
         const data = await response.json()
         if (!response.ok) throw new Error(data.detail || 'Paper action failed')
-        paperMessage.value = `${data.duplicate ? 'Retry: ' : ''}${data.status}${data.reason ? ` — ${data.reason}` : ''}${data.order_id ? ` (order ${data.order_id})` : ''}`
+        trackedPaperOrderId = data.order_id ?? null
+        paperMessage.value = paperOrderMessage(data.status, data.reason, data.order_id)
         await loadPaper()
       } catch (err) { paperMessage.value = `Paper action error: ${err.message}` }
       finally { paperBusy.value = false }
@@ -242,9 +255,10 @@ createApp({
         replay_receipt_time:mode.value === 'replay' ? (snapshotTime.value || event.value?.received_at || null) : null,
         last_completed_candle:completed.at(-1)?.candle.timestamp || null, forming_candle:forming.at(-1)?.candle.timestamp || null,
         feed_status:mode.value === 'replay' ? 'disconnected' : (['connected','disconnected'].includes(feed.value) ? feed.value : 'unknown')}
-      const key = JSON.stringify([generation, requestVersion, lessonSelection, context, position.value,
+      const key = JSON.stringify([generation, requestVersion, lessonSelection,
+        [context.symbol, context.interval, context.mode, context.last_completed_candle, context.forming_candle], position.value,
         chart.timeScale().getVisibleLogicalRange(), chartElement.value.clientWidth, chartElement.value.clientHeight,
-        shortWindow.value, longWindow.value, instances.value, showSignals.value,
+        shortWindow.value, longWindow.value, instances.value, showSignals.value, showSmas.value,
         visible.map(r => [r.candle, r.ended, r.sma, r.indicators])])
       return {context, key}
     }
@@ -293,6 +307,19 @@ createApp({
       const response=await fetch('/api/automation')
       if (!response.ok) throw new Error('Could not load paper automation')
       automation.value=await response.json()
+    }
+    async function runExampleTrade() {
+      if (exampleWorking.value) return
+      exampleWorking.value = true
+      exampleError.value = ''
+      try {
+        exampleTrade.value = await automationCall('/api/automation/example')
+      } catch (error) {
+        exampleTrade.value = null
+        exampleError.value = `Could not run the example: ${error.message}`
+      } finally {
+        exampleWorking.value = false
+      }
     }
     async function startAutomation() {
       if (mode.value !== 'live') { automationError.value='Switch to Live to start paper automation.'; return }
@@ -444,7 +471,15 @@ createApp({
         if (mode.value === 'replay' && options.value.length) { setSymbol(symbol.value); await loadSnapshot() }
       } else loadLive()
     }
+    function openAutomationLink() {
+      if (location.hash === '#paper-automation') {
+        automationOpen.value = true
+        requestAnimationFrame(() => document.getElementById('paper-automation')?.scrollIntoView())
+      }
+    }
     onMounted(() => {
+      window.addEventListener('hashchange', openAutomationLink)
+      openAutomationLink()
       chart = createChart(chartElement.value, { width: chartElement.value.clientWidth, height: chartElement.value.clientHeight, layout: { background: { color: '#111c2b' }, textColor: '#91a0b5', attributionLogo: true }, grid: { vertLines: { color: '#1c2a3b' }, horzLines: { color: '#1c2a3b' } }, rightPriceScale: { borderColor: '#2b3a4e' }, timeScale: { timeVisible: true, borderColor: '#2b3a4e' }, crosshair: { vertLine: { color: '#7186a3' }, horzLine: { color: '#7186a3' } } })
       prices = chart.addSeries(CandlestickSeries, { upColor: '#27d0a2', downColor: '#f06b7a', borderVisible: false, wickUpColor: '#27d0a2', wickDownColor: '#f06b7a', priceLineColor:'#70a9da' })
       shortLine = chart.addSeries(LineSeries, { color: '#70a7f5', lineWidth: 2, title: 'Short SMA' })
@@ -469,7 +504,7 @@ createApp({
       paperTimer = setInterval(() => { if (mode.value === 'live' && !paperBusy.value) loadPaper().catch(() => {}) }, 2000)
       loadLive()
     })
-    onBeforeUnmount(() => { voice.stop(); disposed = true; stopReplay(); ++requestVersion; clearInterval(timer); clearInterval(paperTimer); clearInterval(automationTimer); clearTimeout(reconnectTimer); socket?.close(); resizeObserver?.disconnect(); chart?.remove() })
+    onBeforeUnmount(() => { window.removeEventListener('hashchange', openAutomationLink); voice.stop(); disposed = true; stopReplay(); ++requestVersion; clearInterval(timer); clearInterval(paperTimer); clearInterval(automationTimer); clearTimeout(reconnectTimer); socket?.close(); resizeObserver?.disconnect(); chart?.remove() })
     return () => {
       const item = records.value.find(r => r.candle.timestamp === (hovered.value || selected.value)) || records.value.find(r => r.candle.timestamp === selected.value), c = item?.candle
       const formatUtc = value => value ? value.replace('T', ' ').replace(/\.\d+(?:Z|\+00:00)$/, ' UTC').replace(/(?:Z|\+00:00)$/, ' UTC') : 'unavailable'
@@ -560,7 +595,7 @@ createApp({
             lessonResult.value.status === 'ok' ? h('p', {class:'lesson-choice'}, `${lessonResult.value.answer.choice.toUpperCase()} (probability: ${lessonResult.value.answer.probability == null ? 'unavailable' : lessonResult.value.answer.probability.toFixed(2)})`) : h('p', {class:'lesson-choice'}, `Analysis ${lessonResult.value.status.replaceAll('_', ' ')}`),
             h('p', lessonResult.value.status === 'missing_key' ? 'Configure OPENAI_API_KEY in the local backend environment.' : lessonResult.value.status === 'ok' ? 'This is the probability of the selected option, not the probability of trading profit. A valid label does not prove the model followed the rules.' : 'No choice was returned. Try again when the provider is available.'),
             lessonResult.value.answer ? h('p', `Options: ${['long','short','wait'].map(v => `${v.toUpperCase()} ${lessonResult.value.answer.probabilities[v] == null ? 'unavailable' : lessonResult.value.answer.probabilities[v].toFixed(2)}`).join(' · ')}`) : null,
-            h('p', `${lessonResult.value.context.symbol} · ${lessonResult.value.context.interval} · ${lessonResult.value.context.mode} · ${lessonResult.value.context.data_source || 'source unavailable'} · ${lessonResult.value.context.is_stale ? 'stale' : 'not marked stale'} · Chart time ${formatUtc(lessonResult.value.context.last_completed_candle || lessonResult.value.context.forming_candle)} · Captured ${lessonResult.value.context.capture_time}`),
+            h('p', `${lessonResult.value.context.symbol} · ${lessonResult.value.context.interval} · ${lessonResult.value.context.mode} · ${lessonResult.value.context.data_source || 'source unavailable'} · ${lessonResult.value.context.is_stale ? 'source quote stale' : 'source quote not marked stale'} · Chart time ${formatUtc(lessonResult.value.context.last_completed_candle || lessonResult.value.context.forming_candle)} · Captured ${lessonResult.value.context.capture_time}`),
           ]) : null,
           h('div', {class:'lesson-flow', 'aria-label':'Decision flow'}, [h('span','Visible chart'),h('span','Vue capture'),h('span','FastAPI'),h('span','OpenAI choice'),h('span','Result')]),
           h('p', {class:'chart-note'}, 'The model inspects the last two completed visible candles. Long: both close above open. Short: both close below open. Wait: mixed, equal, unclear, insufficient, or stale.'),
@@ -611,6 +646,7 @@ createApp({
           h('h2', 'Paper account'),
           h('p', {class:'account-label'}, 'SIMULATED BALANCE'),
           h('p', `Cash: $${paper.value.cash} | Shares: ${paper.value.positions.map(p => `${p.symbol} ${p.shares}`).join(', ') || '0'}`),
+          h('p', {class:'chart-note'}, 'Orders wait for a later market observation. The final price and available cash or shares determine whether they fill.'),
           h('details', {class:'inline-details account-details'}, [h('summary', 'Trading controls and history'),
           h('label', ['Shares: ', h('input', {type:'number', min:1, step:1, value:paperQty.value, onInput:e => {paperQty.value=e.target.value}})]),
           ...['buy','sell','close','hold','wait'].map(action => h('button', {disabled:paperBusy.value || stepBusy.value || playing.value || (mode.value === 'replay' && !replayScope), onClick:() => submitPaper(action)}, action[0].toUpperCase()+action.slice(1))),
@@ -626,26 +662,47 @@ createApp({
           h('ul', paper.value.orders.map(o => h('li', `Order ${o.id}: ${o.side} ${o.quantity ?? '?'} ${o.symbol} — ${o.status}${o.reason ? ` (${o.reason})` : ''}${o.fill_price !== null ? ` at $${o.fill_price} (observation ${o.observation_id}, receipt ${o.receipt_id}, executed ${o.executed_at})` : ''}; submitted ${o.submitted_at}`))),
           ]),
         ]),
-        h('details', {class:'tool-disclosure', open:!!automation.value.state.enabled || automationOpen.value, onToggle:e=>{automationOpen.value=e.target.open}}, [h('summary', `Paper automation · ${automation.value.state.enabled ? 'running' : 'stopped'}`), h('section', [
+        h('details', {id:'paper-automation', class:'tool-disclosure', open:!!automation.value.state.enabled || automationOpen.value, onToggle:e=>{automationOpen.value=e.target.open}}, [h('summary', `Paper automation · ${automation.value.state.enabled ? 'running' : 'stopped'}`), h('section', [
           h('h2', 'Paper automation'),
           h('p', `Status: ${automation.value.state.enabled ? 'running' : 'stopped'}${automationWorking.value ? ' | analyzing a completed candle' : ''}`),
-          h('p', 'Buys on an upward SMA crossover and closes on a downward crossover. Decisions expire after 60 seconds.'),
+          h('p', 'Start during the regular market session and keep this tab open. On a newly completed candle, the bot checks the crossover, requests a model decision and reviews it before acting.'),
           h('button', {disabled: !!automation.value.state.enabled || mode.value !== 'live', onClick:startAutomation}, 'Start paper automation'),
           h('button', {disabled: !automation.value.state.enabled, onClick:stopAutomation}, 'Stop paper automation'),
           h('p', {role:'alert'},automationError.value),
+          h('h3','Example trade'),
+          h('p','Available after hours. This example uses synthetic prices, mock model replies and its own $1,000 paper account.'),
+          h('button',{disabled:exampleWorking.value,onClick:runExampleTrade}, exampleWorking.value ? 'Running example…' : 'Run example trade'),
+          exampleError.value ? h('p',{role:'alert'},exampleError.value) : null,
+          exampleTrade.value ? h('div',{role:'status','aria-label':'Example trade result'},[
+            h('p',`SMA crossover: ${exampleTrade.value.crossover || 'none'} · Short (2): ${exampleTrade.value.short_sma.toFixed(2)} · Long (3): ${exampleTrade.value.long_sma.toFixed(2)}`),
+            h('p',`Mock analyst: ${exampleTrade.value.proposal} · Mock reviewer: ${exampleTrade.value.review} · Backend check: ${exampleTrade.value.check}`),
+            h('p', exampleTrade.value.status === 'filled' ? `Bought ${exampleTrade.value.quantity} AAPL shares at $${exampleTrade.value.fill_price} each on the next observation.` : exampleTrade.value.explanation),
+            h('p',`Example account: $${exampleTrade.value.starting_cash} → $${exampleTrade.value.cash} cash · ${exampleTrade.value.shares} shares`),
+          ]) : null,
           h('h3','Automation decisions'),
-          h('ul', automation.value.events.map(e => h('li', `Candle ${e.candle_timestamp} | ${e.symbol} ${e.timeframe} | Crossover ${e.crossover || 'none'} | Decision ${e.decision_id || 'none'} | Proposal ${e.proposal || 'none'} | Review ${e.reviewer_verdict || 'none'} | ${e.status}${e.reason ? `: ${e.reason}` : ''} | Order ${e.order_id || 'none'} | Fill ${e.fill_id || 'none'}${e.price ? ` at $${e.price}` : ''}${e.cash != null ? ` | Cash $${e.cash} | Shares ${e.shares}` : ''}`))),
+          h('ul', automation.value.events.map(e => h('li', `Candle ${e.candle_timestamp} | ${e.symbol} ${e.timeframe} | Crossover ${e.crossover || 'none'} | Decision ${e.decision_id || 'none'} | Proposal ${e.proposal || 'none'} | Backend explanation ${e.explanation || 'unavailable'} | Review ${e.reviewer_verdict || 'none'} | ${e.status}${e.reason ? `: ${e.reason}` : ''} | Order ${e.order_id || 'none'} | Fill ${e.fill_id || 'none'}${e.price ? ` at $${e.price}` : ''}${e.cash != null ? ` | Cash $${e.cash} | Shares ${e.shares}` : ''}`))),
         ])]),
-        h('details', {class:'tool-disclosure'}, [h('summary', 'Voice conversation'), h('section', [
-          h('h2','Discuss a recorded decision by voice'),
-          h('p','The selected record and your speech are sent to OpenAI for this conversation. The voice session cannot place orders.'),
+        h('details', {class:'tool-disclosure', onToggle:e=>{
+          if (e.target.open && !voice.active.value && !voice.busy.value) voice.refresh().catch(err=>{voice.status.value=err.message})
+        }}, [h('summary', 'Voice conversation'), h('section', [
+          h('h2','Discuss a saved decision or chart assessment'),
+          h('p','OpenAI receives the selected record and the question you send. Start voice uses your microphone for a live conversation.'),
           h('button',{disabled:voice.busy.value || voice.active.value,onClick:()=>voice.refresh().catch(err=>{voice.status.value=err.message})},'Refresh decisions'),
-          voice.choices.value.length ? choices('Decision', voice.choices.value.map(d => ({value:d.id,text:`${d.symbol || 'unknown'} · ${d.proposal || 'no proposal'} · ${d.id}`})), voice.selected.value, value => voice.select(value), voice.busy.value || voice.active.value) : h('p', 'No recorded decisions'),
-          voice.summary.value ? h('p',`Selected ${voice.summary.value.decision_id} | ${voice.summary.value.symbol || 'unknown symbol'} | Analyst: ${voice.summary.value.analyst.proposal || 'none'} | Reviewer: ${voice.summary.value.reviewer?.verdict || 'unavailable'} | Paper outcome: ${voice.summary.value.paper_outcome.status}`) : null,
-          h('button',{disabled:!voice.summary.value || voice.busy.value || voice.active.value,onClick:voice.start},'Start voice'),
+          voice.choices.value.length ? choices('Decision', voice.choices.value.map(d => ({value:d.id,
+            text:`${d.symbol || 'Unknown symbol'} · ${d.kind === 'chart_assessment' ? 'Chart' : 'Paper'} · ${d.proposal || 'no proposal'} · ${new Date(d.created_at).toLocaleString()}`})),
+            voice.selected.value, value => voice.select(value), voice.busy.value || voice.active.value)
+            : h('p', 'Open Chart signal and select Analyze visible chart, then refresh decisions here.'),
+          voice.summary.value?.kind === 'chart_assessment'
+            ? h('p', `Chart interpretation: ${voice.summary.value.answer.choice.toUpperCase()} | ${voice.summary.value.context.interval} | ${voice.summary.value.paper_outcome.status}`)
+            : voice.summary.value ? h('p',`Selected ${voice.summary.value.decision_id} | ${voice.summary.value.symbol || 'unknown symbol'} | Analyst: ${voice.summary.value.analyst.proposal || 'none'} | Reviewer: ${voice.summary.value.reviewer?.verdict || 'unavailable'} | Paper outcome: ${voice.summary.value.paper_outcome.status}`) : null,
+          h('button',{disabled:voice.busy.value || voice.active.value,onClick:voice.testMicrophone,
+            title:'Check local access and immediately release the microphone'},'Test microphone'),
+          h('button',{disabled:voice.busy.value || voice.active.value,onClick:voice.start},'Start voice'),
           h('button',{disabled:!voice.busy.value && !voice.active.value,onClick:()=>voice.stop()},'End voice'),
           h('p',{role:'status'},`${voice.status.value} | Microphone: ${voice.active.value ? 'active' : 'off'}`),
           voice.audioAvailable.value ? h('button',{onClick:voice.play},'Play voice audio') : null,
+          voice.summary.value && !voice.active.value && !voice.busy.value
+            ? h(SpokenQuestion, {key:voice.selected.value, decisionId:voice.selected.value}) : null,
         ])]),
           ])
         ])

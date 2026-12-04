@@ -43,8 +43,8 @@ class ChartAgentTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(keys.stop)
 
     def test_registered_tools_and_schemas(self):
-        lookup, assess = chart_agent.tools
-        self.assertEqual([lookup.name, assess.name], ['lookup_workstation_rules', 'assess_visible_chart'])
+        lookup, assess, activity = chart_agent.tools
+        self.assertEqual([lookup.name, assess.name, activity.name], ['lookup_workstation_rules', 'assess_visible_chart', 'read_paper_activity'])
         self.assertIn('explain', lookup.description)
         self.assertIn('new', assess.description)
         self.assertIn('captured chart', assess.description)
@@ -57,6 +57,24 @@ class ChartAgentTests(unittest.IsolatedAsyncioTestCase):
                          ['chart_signal', 'paper_strategy'])
         self.assertEqual(assess.params_json_schema['properties'], {})
         self.assertEqual(assess.params_json_schema['required'], [])
+
+    async def test_paper_activity_is_read_only_and_scoped(self):
+        from backend import voice
+        from backend.observations import connect
+        from backend.paper import initialize
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'activity.sqlite3'
+            db = connect(path)
+            initialize(db)
+            db.execute("INSERT INTO paper_positions VALUES ('AAPL', 2)")
+            db.commit()
+            db.close()
+            model = FixedToolModel('read_paper_activity')
+            voice_open = voice.open_readonly
+            with patch.object(chart_agent, 'model', model), patch.object(voice, 'open_readonly', lambda: voice_open(path)):
+                result = await run_chart_agent(ChartAgentRequest(question='Show my account activity.'))
+            self.assertEqual(result['tools'][0]['result']['positions'], [{'symbol': 'AAPL', 'shares': 2}])
+            self.assertIn('simulated', result['message'])
 
     async def test_rule_sets_and_invalid_input(self):
         for scope in ('chart_signal', 'paper_strategy', 'bad_scope'):

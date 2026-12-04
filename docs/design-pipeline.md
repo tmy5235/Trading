@@ -48,6 +48,7 @@ Visible chart -> Vue captures PNG + timing in one synchronous operation
      -> POST /api/chart-agent (question + snapshot)
         -> Agents SDK model sees the question and tool definitions
            -> lookup_workstation_rules -> classroom question or paper strategy
+           -> read_paper_activity -> cash, positions, recent orders, latest automation event
            -> assess_visible_chart -> Decisions API receives the bound PNG + metadata
                 -> classroom_chart_decisions in SQLite -> Vue result and saved preview
 ```
@@ -68,3 +69,11 @@ The Yahoo worker periodically downloads completed regular-session one-minute pri
 ## Saved chart snapshot
 
 The default Snapshot view calls `GET /api/chart-snapshot` with a symbol, UTC range and timeframe. A SQLite read transaction combines stored observations and historical bar revisions available at the as-of cutoff, aggregates the chosen interval, and returns chart records without advancing receipts or paper orders. The first minute intersecting the start is included; future observations and later revisions are excluded. The chart remains mounted in a keyed container when the user switches modes, and the view initially focuses on the latest 75 candles. The optional step-by-step replay remains a distinct observation-only process and can process simulated replay orders. Current indicator settings are applied to the saved chart; historical indicator configurations are not reconstructed.
+
+## Reviewed paper automation and voice
+
+In Live mode the browser tab that starts automation looks for a newly completed candle from the AAPL stream. The server claims the candle in SQLite. The dashboard renders a PNG from a frozen snapshot containing price observations, both SMAs, strategy rules, configured quantity and the account at the decision point. The analyst selects an action, crossover and evidence rating. The reviewer receives the same image and snapshot, the analyst's answers and the backend's checks. Python validates the response, signal agreement, position, affordability, reviewer verdict and decision age. A later eligible observation supplies the simulated fill price. Repeated claims and submissions for the same candle are deduplicated. The automation history links the decision, the explanation produced by the checks, and any order, fill and resulting balance. [Automation implementation](../backend/automation.py)
+
+The **Run example trade** button is available after hours. Five synthetic AAPL prices produce a real SMA crossover calculation. Fixed analyst and reviewer replies exercise the strategy and review checks, then a later observation fills the order in a fresh in-memory paper account. The example does not contact the live provider. [Example implementation](../backend/automation_example.py)
+
+For live voice, the browser selects a saved paper decision or chart assessment and requests microphone access. FastAPI loads a read-only summary and negotiates a WebRTC session with OpenAI. The browser exchanges audio with the provider. End, startup timeout and connection failure release the microphone tracks. A separate single-turn control accepts a typed or uploaded question and returns an audio reply. [Voice integration](../backend/voice.py) · [Browser voice lifecycle](../frontend/src/voice.js)

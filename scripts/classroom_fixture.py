@@ -11,6 +11,7 @@ path = Path(os.environ['TRADING_BOT_DB_PATH']).resolve()
 if not any(path.is_relative_to(root) for root in (Path(tempfile.gettempdir()).resolve(), Path('/private/tmp').resolve())):
     raise RuntimeError('A temporary SQLite database is required')
 os.environ['OPENAI_API_KEY'] = 'offline-fixture-only'
+os.environ['OPENAI_BASE_URL'] = 'http://127.0.0.1:18861/__fixture/openai'
 os.environ['TRADING_BOT_DATA_LABEL'] = 'Synthetic classroom test data'
 
 from backend.observations import connect, record
@@ -38,6 +39,25 @@ with closing(connect(path)) as db:
     db.commit()
 
 state = {'choice':'wait', 'failure':False}
+
+
+@app.post('/__fixture/openai/chat/completions')
+def spoken_reply_fixture(body: dict):
+    assert body['audio']['format'] == 'mp3' and body['store'] is False
+    context, question = body['messages']
+    assert 'chart_assessment' in context['content']
+    if isinstance(question['content'], list):
+        clip, = question['content']
+        assert clip['input_audio']['format'] == 'wav' and base64.b64decode(clip['input_audio']['data'])[:4] == b'RIFF'
+        transcript = 'Fixture recording received.'
+    else:
+        assert question['content'] == 'What did the chart show?'
+        transcript = 'Fixture answer about the chart.'
+    # Silent MPEG-1 Layer III frames make the offline playback check deterministic.
+    frame = bytes.fromhex('fffb9000') + bytes(413)
+    audio = {'id':'fixture', 'expires_at':0, 'data':base64.b64encode(frame * 20).decode(), 'transcript':transcript}
+    return {'id':'fixture', 'model':body['model'], 'created':0, 'object':'chat.completion',
+            'choices':[{'index':0,'finish_reason':'stop','message':{'role':'assistant','content':None,'audio':audio}}]}
 
 def fake_provider(body, key, timeout):
     assert key == 'offline-fixture-only' and timeout == 30
@@ -68,6 +88,8 @@ def set_choice(choice: str):
 def route_fixture(tool: str):
     if tool == 'rules':
         chart_agent.model = FixedToolModel('lookup_workstation_rules', {'rule_set':'chart_signal'})
+    elif tool == 'activity':
+        chart_agent.model = FixedToolModel('read_paper_activity')
     elif tool == 'assessment':
         chart_agent.model = FixedToolModel()
     else:
@@ -84,3 +106,12 @@ def fixture_state():
         cash = db.execute('SELECT cash FROM paper_account WHERE id=1').fetchone()[0]
         positions = db.execute('SELECT symbol,shares FROM paper_positions ORDER BY symbol').fetchall()
     return {'calls':calls, 'lessons':lessons, 'orders':orders, 'fills':fills, 'cash':cash, 'positions':positions}
+
+@app.post('/__test-chat/after-hours-quote')
+def after_hours_quote():
+    # A changed quote outside the chart session must not change the visible candles.
+    source = datetime(2026, 11, 9, 22, 0, tzinfo=timezone.utc)
+    with closing(connect(path)) as db:
+        observation = record(db, {'id':'AAPL','time':str(int(source.timestamp()*1000)),
+                                  'price':7.5,'day_volume':'1100'}, datetime.now(timezone.utc).isoformat())
+    return {'observation_id':observation}

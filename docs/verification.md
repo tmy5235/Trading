@@ -511,3 +511,111 @@ The student stated that the recorded video link will be provided in a Canvas com
 On November 19, after the student reviewed the described changes and requested completion, application commit `0343122975924378c4a49939c58d5c039f2b4b60` was pushed to GitHub. A fresh local clone of that commit passed all 52 Python tests and the Vite production build using the existing shared Python environment and a symlink to the already installed frontend dependencies; no clean dependency installation was attempted. A configured-credential-value scan found no matching values in candidate text files. GitHub Actions was in progress when first checked. The student's video link is to be provided in a Canvas comment; its duration, content, and instructor access remain unverified.
 
 The fresh local clone also passed `sh scripts/smoke-backtest.sh` with a disposable SQLite database. GitHub Actions run [44677472369](https://github.com/tmy5235/Trading/actions/runs/44677472369) for application commit `0343122975924378c4a49939c58d5c039f2b4b60` completed successfully on the hosted Linux runner, including dependency installation, Python suite, backtest browser smoke, and workstation smoke. Anonymous HTTP checks returned 200 for the repository, pinned README, verification, AI-use disclosure, evidence log, and prompts; the commit page returned a transient 503 in the initial check. Python urllib link checking failed due to the local HTTPS setup, while system curl succeeded for the listed pages. The video itself remains unverified and its link is to be posted by the student in Canvas.
+
+## 30 — Workstation feature audit
+
+Request: [audit chart chat, SMA backtest and paper account](../prompts/30-workstation-feature-audit.md). Git status and the existing handoff were inspected before changes. CHECK: macOS Darwin, Python 3.14.7, pip 26.2.1, Node 24.18.1, npm 11.16.0, existing frontend package and lockfile and backend requirements; no dependency installation or manifest change. `cd frontend && ./node_modules/.bin/vite build` expected a successful production build and passed.
+
+**Observed issues and fixes:** The real app showed `pending (order 36)` even though account history showed that order rejected for insufficient cash. The message now follows the recorded order's later status and explains why an order is waiting. Actual account state was preserved; no actual-account paper actions were performed during the audit. The user already held two AAPL shares and had less than the current approximate price of another share in cash; an order can legitimately fail when the next fill price exceeds available cash.
+
+A live chart-chat assessment returned WAIT 0.47 for a captured 5m chart but incorrectly said the chart had changed after an after-hours quote updated metadata without changing the candles. The chart identity now compares the visible evidence and display settings instead of quote timestamps, and includes SMA visibility. A later live assessment of the 1m chart returned WAIT 0.40 and appeared in both chat and Chart signal without a false earlier-capture warning. The chart timestamp identifies the previous regular-session candle; a fresh after-hours source quote does not make that candle current.
+
+The real backtest previously displayed 200 recorded receipts, no orders and a stale-evidence skip. This is an actual result for that range, not evidence that a trade occurred. The panel now explains no-order and no-completed-candle cases. The existing separate-account behavior was retained.
+
+`sh scripts/smoke-backtest.sh`: expected a synthetic replay with $1 P&L, an unchanged account from the backtest, and a later rejected paper order that updates the on-screen pending status. Initial run failed because a new fixture route conflicted with the existing wildcard route; moved it to a distinct route (one correction cycle). Rerun passed, with the recorded rejection and unchanged cash verified in the disposable SQLite account.
+
+`sh scripts/smoke-classroom.sh`: expected normal chat behavior; a delayed assessment must stay current when only an after-hours quote changes and must be labeled earlier when SMA visibility or timeframe changes. Passed with synthetic data and controlled provider responses. Real chart-chat rule lookup and assessment also succeeded in the running app as described above. `sh scripts/smoke-watchlist.sh`, `sh scripts/smoke-workstation.sh`, and `sh scripts/smoke-chart-snapshot.sh` passed their isolated browser and stored-data checks. `python3 -m unittest discover -s tests -q` expected the full suite to pass; 52 passed, with existing pandas deprecation warnings. No claim is made that the live voice/microphone or every possible external-provider failure was tested. The Yahoo feed was connected and reporting quote times during the browser observation.
+
+## 31 — Part 4.3 integration in progress
+
+Request: [prompt 31](../prompts/31-part-4-3-implementation.md). Existing Git changes were inspected and retained. The account-activity chat tool reads the current simulated cash and positions, five recent orders, and latest automation event/linked summary in read-only SQLite. Automation history displays the backend's factual explanation with the model proposal, review and outcome. The model chooses a tool; the account reply is rendered deterministically, not generated as a free-form account analysis.
+
+Dependency CHECK: Darwin arm64, Python 3.14.7 at `/Library/Frameworks/Python.framework/Versions/3.14/bin/python3`, pip 26.2.1, Node 24.18.1 and npm 11.16.0; backend requirements, frontend manifest and lockfile inspected. `python3 -c 'import fastapi, openai, agents; print("backend imports OK")'` expected and observed backend imports OK; `node -e "console.log('playwright',require.resolve('playwright'))"` in frontend resolved the installed package. No dependency installation or manifest change. `cd frontend && ./node_modules/.bin/vite build` expected a successful build and passed. A first `npm run build` failed because this project has no build script; direct Vite is the documented command.
+
+`python3 -m unittest discover -s tests -q` expected all tests to pass; 53 passed, with existing pandas deprecation warnings. Includes controlled malformed/invalid choices, timeout and unavailable provider, review/strategy veto and synthetic fill checks. `node --test tests/test_voice_frontend.mjs` expected microphone denial and provider failure to release resources; all three controlled lifecycle tests passed. The first attempt ran from frontend rather than the project root and could not find the file. `python3 -m unittest tests.test_chart_agent tests.test_automation tests.test_voice -q` passed 13 tests, including read-only account lookup and mocked invalid session response.
+
+`sh scripts/smoke-classroom.sh` expected synthetic browser chat, chart and provider failure checks with no paper fills. Initial sandbox run failed to bind local ports (EPERM); with local-service access, the existing test passed. After adding the account operation, its first run failed because the assertion omitted spaces in the JSON display; after correcting the expected text, it passed, observing $1,000 cash and zero orders/fills in the disposable database. Providers and market data were controlled doubles. `sh scripts/smoke-workstation.sh` initially hit the same sandbox restriction; the first unrestricted run reached three simulated fills and $1,025 but failed later after frontend source changed while Vite was running and reloaded the page. A rerun with edits complete passed: replay SMA 10, matching PNG, provider failure, buy/sell/close with $1,025 cash and $25 realized P&L, and veto/duplicate/stop checks. The fixture uses test-only overrides, not a live provider or production account.
+
+Prior live vision observations are recorded in sections 24–25; they predate this change. The new account tool, current integrated decision path, real microphone conversation and live audio provider have not been demonstrated live in this session. Clean checkout for the eventual submitted commit, remote CI, 30–60 second video and accessible links remain to be verified. The current work is uncommitted pending student review.
+
+## 32 — Restore the main dashboard and verify voice transport
+
+The Codex tab was on the isolated voice fixture. Its market endpoint returned zero candles and the visible microphone status reported denied. The normal local server on port 5173 initially returned 782 one-minute bars but had a disconnected Yahoo worker and zero account-aware decision records. Checked Darwin arm64, existing Python 3.14.7 and pip 26.2.1, Node 24.18.1 and npm 11.16.0, backend requirements, frontend manifest and lock, installed OpenAI and Agents packages and Vite. Reused the installed environment.
+
+Opened port 5173 in Codex and reconnected the existing Yahoo worker. It saved 390 completed bars. The dashboard showed a fresh after-hours quote and the last Dec 3 regular-session candle, close 346.77, short SMA 346.66 and long SMA 346.65. Changing to 5m loaded that interval. Updated the read-only voice selector to include previously saved chart interpretations, labeled separately from account-aware decisions. Confirmed 12 selectable chart records and an enabled Start voice in the updated Codex tab. Added instructions at the point of microphone denial.
+
+Expected successful synthetic UI, backend and audio lifecycle checks. Observed passes for `sh scripts/smoke-classroom.sh`, `python3 -m unittest tests.test_voice tests.test_chart_agent -q` (9), `node --test tests/test_voice_frontend.mjs` (3) and the direct Vite build. The classroom smoke exercises the voice selector through the browser and checks the chart-only outcome.
+
+Live provider, synthetic input: `node frontend/tests/voice_provider_smoke.mjs http://127.0.0.1:15173/ /path/to/synthesized-question.wav` uses the running isolated voice fixture and fake Chrome microphone. A first sandboxed macOS speech synthesis produced zero audio frames. With local speech synthesis access the WAV contained 82,985 spoken frames at 48 kHz; the test file added silence before and after the question. The test observed the real session-start message, outgoing and incoming audio energy, and microphone off on End. It does not measure answer correctness or verify a person's hardware microphone. The Codex microphone denial remains an observed limitation. The two live checks involving recorded market and account context were blocked by automatic approval review pending specific authorization to send that context to OpenAI.
+
+## 33 — Spoken replies in the Codex tab
+
+[Student request](../prompts/33-in-codex-voice.md). The embedded tab previously reported microphone permission denied. The app now accepts either a typed question or a user-selected WAV/MP3 up to 5 MB for a single spoken answer. It displays a transcript and a replayable audio control. The new POST /api/voice/question loads the selected record read-only and requests audio from the OpenAI Chat Completions API. It sends a request only on submission. Live microphone conversations continue through the existing WebRTC endpoint. A recording upload is a single turn and does not establish that the physical microphone works in the embedded tab.
+
+Checked Darwin arm64, Python 3.14.7, pip 26.2.1, Node 24.18.1, npm 11.16.0, installed OpenAI SDK audio types and project manifests/lock. No dependencies changed. Expected and observed success for the Vite production build, all 53 Python tests, and all 3 controlled JavaScript voice lifecycle tests.
+
+Run `sh scripts/smoke-classroom.sh` for the repeatable browser test. A disposable backend calls its own localhost Chat Completions double with a dummy key. The first run lost the typed question when an overlapping selector refresh cleared the selected summary. Preserving the summary when refreshing the same decision fixed the remount. The rerun passed for a typed question, MP3 decoding (positive duration), and a WAV upload. In a separate Codex embedded tab, a mocked reply displayed “Fixture answer about the chart.” and its native audio control showed playback. The mock returns silent frames. This establishes that Codex submitted the question, displayed the response and played the media, without sending account data externally.
+
+The main app is running with the new controls on 5173. A separate attempt to submit an explicitly fictional decision to the actual OpenAI audio service from Codex was blocked by automatic approval review pending express authorization of the data and recipient. Live output from this new single-turn endpoint and two-way physical microphone use within Codex remain unverified. Section 32 covers a separate live WebRTC test in Chrome with synthesized speech.
+
+## 34 — Local microphone permission
+
+[Student request](../prompts/34-macos-microphone-permission.md). The Codex tab reported microphone access denied. At inspection, macOS showed the ChatGPT microphone switch off. The student controls that permission. The dashboard now has **Test microphone**, which requests local input, checks for a live audio track and immediately releases it. A denial displays the macOS permission path. The controlled microphone and denial checks passed in section 35. Physical capture in the embedded tab still needs a student check.
+
+## 35 — Restore Start voice
+
+[Student request](../prompts/35-restore-dashboard-voice-start.md). Initially, connections to both the dashboard on port 5173 and FastAPI on 8000 were refused. The frontend also disabled Start whenever the selected summary was missing, which prevented using the button to recover. Restarted the services and AAPL receiver. The dashboard proxy returned a healthy API, a connected feed, 1,172 one-minute candles and 12 selectable voice records at inspection. Added the macOS launcher, bounded the record and microphone-permission waits and allowed Start to retry the record lookup. The student reviews a recovered record before opening the microphone.
+
+| Check | Expected and observed result |
+| --- | --- |
+| Environment | Existing macOS arm64 environment, Python 3.14.7, pip 26.2.1, Node 24.18.1 and npm 11.16.0. Reused the installed dependencies. |
+| `bash -n 'Start Workstation.command'` and `./"Start Workstation.command"` | Syntax passed. With the services already running, the launcher printed the workstation URL and exited successfully. |
+| `sh scripts/smoke-classroom.sh` | Isolated dashboard and API started. Chrome exercised chart chat, saved images, model failure and voice controls. During a simulated record outage Start remained available. After recovery it loaded the record, checked a synthetic microphone, connected to a local WebRTC peer and released input on End. Passed. |
+| `node frontend/tests/voice_start_smoke.mjs http://127.0.0.1:5173/` | Same voice controls passed on the main dashboard. The browser intercepted the session request and answered locally. |
+| `sh scripts/smoke-workstation.sh` | Isolated replay, SMA, chart PNG, controlled provider failure, paper buy/sell/close, veto, duplicate and stop checks passed. Ending cash $1,025 and zero shares. |
+| `python3 -m unittest discover -s tests -q` and `node --test tests/test_voice_frontend.mjs` | All 53 Python and five JavaScript voice tests passed. An unanswered permission request restored Start after the simulated 30-second timeout and released a late track. |
+| Frontend build | `npm run build` reported a missing script. From `frontend/`, the installed `./node_modules/.bin/vite build` succeeded. |
+
+The browser microphone and peer in these checks were local doubles. Section 32 records a separate live-provider test with synthesized speech. The current checks did not observe the student's physical microphone or a new live model reply in Codex.
+
+## 36 — Submission preparation
+
+[Student request](../prompts/36-part-4-3-submission-preparation.md). After being asked to try a spoken question in Codex, the student reported “okay it works.” This is a student-reported observation. The provider test in section 32 independently measured audio transport using synthesized input. The combined recording still needs to show the student's spoken exchange.
+
+Checked the Part 4.3 prompt and the overview's submission section, the Git branch and remote, the report files and the normal local database. HEAD identifies the Part 4.2 report. The root report is still for 4.2. The main app returned a healthy status. A read-only check found 12 selectable chart assessments, zero saved account-aware decisions and zero automation events in the normal database at inspection. Reviewed the installed environment and ran `node --test tests/test_voice_frontend.mjs`. Expected five passing cases and observed five. The draft's local Markdown file targets exist.
+
+Prepared a separate temporary recording dashboard on localhost using the existing workstation fixture and browser smoke with its two localhost ports changed to 18771 and 18772. An initial browser run stopped at a replay UI assertion before automation. The retry passed. The automation API then showed three fills, including an accepted four-share buy at $100 that left $600 and four shares. The final hold proposal was vetoed and skipped with cash $1,025 and zero shares. All four events displayed no crossover. The fixture prescribes actions to exercise accounting and veto paths, so these fills are controlled test results. On the main workstation the production strategy waits while flat in the absence of a crossover. The reproducible offline command for a fresh disposable account is `sh scripts/smoke-workstation.sh`.
+
+Submission still requires a student recording and link, review of changes, the committed and published application revision, verification from its clean checkout, and a final Canvas report with accessible versioned evidence links.
+
+## 37 — Paper automation in the main dashboard
+
+[Student request](../prompts/37-main-dashboard-paper-automation.md). The main API reported automation stopped with zero events. The AAPL chart contained 1,172 candles, the feed was connected and the last observation was outside the regular session. Earlier diagnostic guesses used a nonexistent receipt-column name and HTTP route. The schema uses `received_at_utc` and the chart endpoint is `/api/live-history`.
+
+Kept the regular-session worker and added a one-click local example in the same panel. The backend records five synthetic ticks into a new in-memory SQLite ledger, calculates candle closes and the standard two- and three-period SMAs, checks a mocked buy proposal and review, and fills a replay order from the next observation. The example ran twice from the main dashboard and showed an upward crossover, short SMA 100.50, long SMA 99.67, buy, accepted review, valid check and four shares filled at $100. Example cash fell from $1,000 to $600. The normal account, orders and automation history matched before and after. A controlled reviewer veto skipped the order and preserved $1,000 and zero shares. These observations use mock replies. No live provider call was made for the example.
+
+| Repeatable check | Expected and observed |
+| --- | --- |
+| `sh scripts/smoke-classroom.sh` | Starts disposable services and opens Chrome. The chat, voice and inline example browser checks passed. |
+| `node frontend/tests/automation_example_smoke.mjs http://127.0.0.1:5173` | On the running main dashboard, the direct panel link, two button presses, resulting cash and shares, and primary-account isolation passed. |
+| `python3 -m unittest discover -s tests -q` and `./node_modules/.bin/vite build` from frontend for the latter | 53 Python tests passed. The production build succeeded. |
+
+Existing Darwin arm64, Python 3.14.7, pip 26.2.1, Node 24.18.1, npm 11.16.0 and the installed packages were reused. A current live market-candle-to-live-provider automatic outcome remains unobserved.
+
+## 38 — Part 4.3 submission
+
+The [finalization request](../prompts/38-part-4-3-report-and-submission.md) confirmed the demonstration was recorded. The student chose a Canvas comment for the video. An anonymous GitHub API request returned HTTP 200 and repository visibility public. A previous Python HTTPS attempt failed local certificate verification; the system curl check then succeeded. The recording's duration, audio and sharing permissions require access to the video.
+
+The final checkout procedure uses a new Git clone, checks out the application commit detached, reuses the installed Python environment and copies the existing locked frontend dependencies. No project credentials, working database, build products or ignored workspace files are copied. Starting from this checkout, run the following:
+
+```sh
+python3 -m unittest discover -s tests -q
+node --test tests/test_voice_frontend.mjs
+(cd frontend && ./node_modules/.bin/vite build)
+sh scripts/smoke-backtest.sh
+sh scripts/smoke-workstation.sh
+sh scripts/smoke-classroom.sh
+git status --porcelain
+```
+
+On this Mac the existing environment is Darwin arm64, Python 3.14.7, pip 26.2.1, Node 24.18.1 and npm 11.16.0. The local environment reuses previously installed dependencies. The Actions workflow installs the versions declared for a new runner and exercises the Python tests, voice lifecycle, dashboard build and all three browser smoke suites on push. The [root report](../report.md) records the application SHA and observed checkout results.

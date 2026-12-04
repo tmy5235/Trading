@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sqlite3
+from contextlib import closing
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Annotated, Literal
@@ -18,6 +19,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from backend import classroom_decisions as classroom
 from backend import strategy
+from backend import voice
 
 
 class ChatLine(BaseModel):
@@ -39,6 +41,32 @@ class ChartSession:
     conversation_id: str | None = None
     previous: dict | None = None
     assessment: asyncio.Task | None = None
+
+
+@function_tool(failure_error_function=None)
+def read_paper_activity() -> dict:
+    """Read the simulated account and its latest orders and automated decision."""
+    try:
+        with closing(voice.open_readonly()) as db:
+            if not voice.has_table(db, 'paper_account'):
+                return {'status': 'unavailable', 'detail': 'No simulated account is available.'}
+            cash = db.execute('SELECT cash FROM paper_account WHERE id=1').fetchone()
+            positions = [{'symbol': s, 'shares': n} for s, n in db.execute(
+                'SELECT symbol,shares FROM paper_positions ORDER BY symbol')]
+            orders = [dict(zip(('id','symbol','side','quantity','status','reason','submitted_at'), row))
+                      for row in db.execute('SELECT id,symbol,side,quantity,status,reason,submitted_at '
+                                            'FROM paper_orders ORDER BY id DESC LIMIT 5')]
+            event = None
+            if voice.has_table(db, 'automation_events'):
+                row = db.execute('SELECT decision_id,status,reason FROM automation_events ORDER BY rowid DESC LIMIT 1').fetchone()
+                if row:
+                    event = {'decision_id': row[0], 'status': row[1], 'reason': row[2]}
+        if event and event['decision_id']:
+            event['decision'] = voice.decision_summary(event['decision_id'])
+        return {'status': 'ok', 'cash': cash[0] if cash else None, 'positions': positions,
+                'recent_orders': orders, 'latest_automation': event, 'label': 'simulated paper account'}
+    except (ValueError, sqlite3.Error):
+        return {'status': 'unavailable', 'detail': 'Could not read simulated account activity.'}
 
 
 @function_tool(failure_error_function=None)
@@ -80,7 +108,7 @@ CLARIFICATION = 'Would you like me to explain the decision rules or assess the c
 chart_agent = Agent[ChartSession](
     name='Market workstation chart reader',
     instructions=(
-        'Choose the tool matching the request. For explanations, look up chart_signal rules '
+        'Choose the tool matching the request. For account, trades or recent automation use read_paper_activity. For explanations, look up chart_signal rules '
         'for long/short/wait or paper_strategy rules for SMA crossovers and positions. '
         'Call assess_visible_chart only for an explicit request for a new chart interpretation. '
         'Base tool selection on the latest user message. Earlier messages provide context only. '
@@ -93,7 +121,7 @@ chart_agent = Agent[ChartSession](
         'evidence. A missing record means there is no earlier matching assessment. '
         'Report model choices as chart interpretations for this exercise. You cannot trade.'
     ),
-    tools=[lookup_workstation_rules, assess_visible_chart],
+    tools=[lookup_workstation_rules, assess_visible_chart, read_paper_activity],
     model_settings=ModelSettings(tool_choice='auto', parallel_tool_calls=False, timeout=30),
     tool_use_behavior='stop_on_first_tool',
 )
@@ -118,6 +146,11 @@ def assessment_line(data):
 
 def tool_summary(call):
     data = call['result']
+    if call['name'] == read_paper_activity.name:
+        if data['status'] != 'ok':
+            return data['detail']
+        return ('Simulated account activity (current at lookup): ' + json.dumps(data, ensure_ascii=False)
+                + ' A pending order is not a fill; see the linked decision and outcome for details.')
     if call['name'] == lookup_workstation_rules.name:
         if data['rule_set'] == 'paper_strategy':
             return f"{data['rules']} A decision expires after {data['decision_max_age_seconds']} seconds."
@@ -155,7 +188,10 @@ async def run_chart_agent(request: ChartAgentRequest) -> dict:
         request.question, re.I)
     references_chart = re.search(r'\b(chart|snapshot|screen|now|here|current|latest|visible|decision)\b',
                                  request.question, re.I)
-    if not asks_for_analysis and (asks_about_rules or not references_chart):
+    asks_about_activity = re.search(r'\b(account|cash|position|shares|trades?|orders?|fills?|automation|activity|balance|profit|loss)\b', request.question, re.I)
+    if not asks_for_analysis and asks_about_activity and not asks_about_rules:
+        agent = chart_agent.clone(tools=[read_paper_activity])
+    elif not asks_for_analysis and (asks_about_rules or not references_chart):
         agent = chart_agent.clone(tools=[lookup_workstation_rules])
     messages = [line.model_dump() for line in request.history]
     session = ChartSession(request.snapshot, str(request.conversation_id) if request.conversation_id else None)
