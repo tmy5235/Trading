@@ -1,41 +1,36 @@
-# Assignment 4, Part 4.2 — Indicators, Simulated Trading, and Backtesting
+# Assignment 4.3 — AI-assisted automated trading and interaction
 
 Trevor Michael Yuhaniak · IST 402
 
-**Repository:** [tmy5235/Trading](https://github.com/tmy5235/Trading)
-
-**Submitted application commit:** [`0343122975924378c4a49939c58d5c039f2b4b60`](https://github.com/tmy5235/Trading/commit/0343122975924378c4a49939c58d5c039f2b4b60)
-
-**Demonstration video:** Recorded; the accessible link will be provided in the Canvas submission comment.
-
-## Completed solution
-
-Market Studio is a local Vue and FastAPI workstation that displays recorded and live AAPL market data. For Part 4.2, the chart shows two configurable simple moving averages (SMAs), calculated from completed candles, and can show confirmed crossover markers. The **Show SMAs / Hide SMAs** control changes the chart display without changing the calculations. The interface also shows source age and whether a candle is forming or ended.
-
-The paper account tracks simulated orders and fills, cash, share positions, and realized and unrealized profit or loss. The SMA strategy buys a configured number of shares on an upward crossover when flat, closes the position on a downward crossover while holding, and otherwise waits or holds. The workstation also provides a separate historical backtest of this rule; its results do not change the paper account.
-
-## Design and assumptions
-
-The short SMA is the arithmetic mean of the most recent completed closes in its window; the long SMA uses a larger window. Both remain unavailable while warming up. Forming candles and candles without complete coverage do not enter the windows. Crossovers compare the unrounded values, with an equal reading retaining the prior side until a change of side is confirmed.
-
-The backtest walks recorded AAPL observations in receipt order under a frozen receipt cutoff. Each decision uses the evidence available at that replay step. A signal creates a pending simulated order that can fill only on a later eligible quote; an order without a later quote remains unfilled. The backtest starts flat with configurable cash and share size, rejects unaffordable buys, and marks any open position using the latest eligible quote. It excludes Yahoo history downloaded later because its retrieval time does not establish what was available at the historical decision time.
-
-The simulations are long-only and assume no fees, spread, slippage, or market impact. The paper account uses weighted-average purchase cost to calculate realized and unrealized results. The backtest runs in memory and is limited to 500 receipts per run. Missing observations, a single selected instrument, and parameter choices limit what the results establish; historical results do not predict future performance.
-
-## Verification
-
-| Check | Result |
+| Submission item | Location |
 | --- | --- |
-| SMA and crossover | The SMA tests compared the rolling averages with pandas and hand-calculated values, checked crossovers and ties, and compared replay prefixes with batch calculations. Forming candles were excluded. |
-| Backtest and accounting | In a synthetic recorded fixture, an upward signal led to a later buy at $1 and a later close at $2, producing $1 realized profit and $10,001 final cash. A later revision outside the range did not change the run. |
-| Browser and paper ledger | The isolated backtest browser smoke test showed those two fills and $1 profit while confirming the separate paper ledger was unchanged. The workstation smoke test also passed a separate synthetic buy/sell/close example with $25 realized and $0 unrealized profit. |
-| Recorded data | A 200-receipt recorded AAPL sample produced seven completed-bar decisions and no trades, leaving $10,000 cash and $0 profit or loss. A later browser run also identified an upward signal that was skipped because its evidence was stale. |
-| Automated checks | The Python suite passed 52 tests, the Vite build passed, and the backtest and workstation browser smoke tests passed locally. The [GitHub Actions run for the submitted application commit](https://github.com/tmy5235/Trading/actions/runs/44677472369) passed its Python suite, backtest browser smoke test, and workstation browser smoke test. |
+| GitHub repository | [tmy5235/Trading](https://github.com/tmy5235/Trading) |
+| Submitted application | [a61780f2bbd06b409594f5491b485a5d3f7ff2f2](https://github.com/tmy5235/Trading/commit/a61780f2bbd06b409594f5491b485a5d3f7ff2f2) |
+| Combined demonstration and process screencast | Recorded. See my video in the Canvas comment accompanying this submission. |
 
-The detailed commands, expected results, observed results, and distinction between synthetic and recorded data are in the project [verification log](https://github.com/tmy5235/Trading/blob/0343122975924378c4a49939c58d5c039f2b4b60/docs/verification.md). One initial test used a cutoff that accidentally included a fill receipt; the cutoff was corrected and the test passed. The project [README](https://github.com/tmy5235/Trading/blob/0343122975924378c4a49939c58d5c039f2b4b60/README.md) describes setup, the backtest, and its assumptions.
+## From market data to a checked paper decision
 
-## Limitations and AI use
+Market Studio trades simulated AAPL shares. When a newly completed candle arrives, the dashboard freezes the price history, chart image, short and long simple moving averages (SMAs), crossover, order size, cash and shares. It sends that evidence to `POST /api/decisions`. The strategy buys on an upward crossover while flat, closes on a downward crossover while invested, and otherwise waits or holds.
 
-A clean local checkout of the application commit passed the Python tests, frontend build, and backtest browser smoke test using the existing Python environment and installed frontend dependencies. GitHub Actions also passed after installing the specified dependencies on its runner. The local market-recording database is not included in the repository, so a fresh checkout needs recorded observations to run a backtest on real data. The synthetic smoke tests provide a repeatable offline check.
+The analyst returns an action, a crossover direction and an evidence rating. A second model reviews the same snapshot and image alongside the proposal. Python checks both responses against the chart, strategy and account. A decision expires after 60 seconds. An approved order can fill only on a later eligible observation at its observed price. The dashboard shows the proposal, the application's explanation, the review, the action taken or skipped and the account outcome. All orders are simulated. [System design](https://github.com/tmy5235/Trading/blob/a61780f2bbd06b409594f5491b485a5d3f7ff2f2/docs/design-pipeline.md#reviewed-paper-automation-and-voice)
 
-OpenAI Codex assisted with code, documentation, and verification. The [AI-use disclosure](https://github.com/tmy5235/Trading/blob/0343122975924378c4a49939c58d5c039f2b4b60/AI-USE.md), [saved prompts](https://github.com/tmy5235/Trading/tree/0343122975924378c4a49939c58d5c039f2b4b60/prompts), and [evidence log](https://github.com/tmy5235/Trading/blob/0343122975924378c4a49939c58d5c039f2b4b60/docs/evidence-log.md) describe the recorded development process.
+| Decision example | Observed outcome |
+| --- | --- |
+| Live model calls on synthetic inputs | The analyst proposed **hold** on an upward crossover. The reviewer rejected it. With $1,000 and zero shares, the backend also rejected holding an empty position. The order count stayed at zero. [Recorded analyst and reviewer outputs](https://github.com/tmy5235/Trading/blob/a61780f2bbd06b409594f5491b485a5d3f7ff2f2/docs/verification.md#live-provider-calls-synthetic-market-and-account-data) |
+| After-hours example with mock model replies | Five synthetic prices produced an upward crossover. The short SMA reached 100.50 and the long SMA 99.67. The checked buy filled four shares on the next $100 observation, moving the example account from $1,000 and zero shares to **$600 and four shares**. A controlled reviewer veto left $1,000 and zero shares. [Example evidence](https://github.com/tmy5235/Trading/blob/a61780f2bbd06b409594f5491b485a5d3f7ff2f2/docs/verification.md#37--paper-automation-in-the-main-dashboard) |
+
+## Text, vision and live audio
+
+- **Chart chat** uses recent conversation turns and read-only workstation tools. A paper-activity question retrieves cash, positions, up to five recent orders and the latest automation event. A browser test checked the returned account data against the disposable ledger. [Account chat verification](https://github.com/tmy5235/Trading/blob/a61780f2bbd06b409594f5491b485a5d3f7ff2f2/docs/verification.md#31--part-43-integration-in-progress)
+- **Vision** receives the chart PNG and capture timing. On recorded AAPL candles, the live model returned **WAIT** with probability **0.57**. The saved PNG matched the submitted bytes, and the same assessment appeared in chat and on the chart. [Live visual assessment](https://github.com/tmy5235/Trading/blob/a61780f2bbd06b409594f5491b485a5d3f7ff2f2/docs/verification.md#24--workstation-chart-chat)
+- **Live voice** sends the selected decision or chart summary and exchanges speech through WebRTC. A live-provider test measured outgoing and returning audio using a synthesized question. I subsequently tested voice in the Codex dashboard and recorded the demonstration. [Audio evidence](https://github.com/tmy5235/Trading/blob/a61780f2bbd06b409594f5491b485a5d3f7ff2f2/docs/verification.md#32--restore-the-main-dashboard-and-verify-voice-transport)
+
+## A failure that changed the implementation
+
+When the dashboard and API stopped, both local ports refused connections. The voice panel lost its selected record and disabled **Start voice**, so I could not retry from that control. The revised Vue handler reloads the records on the first click, shows the recovered selection, and waits for a second click before requesting the microphone. A browser test forced the outage, restored the API, opened a session with a synthetic microphone and local peer, then verified that **End voice** released the input. [Generated handler](https://github.com/tmy5235/Trading/blob/a61780f2bbd06b409594f5491b485a5d3f7ff2f2/frontend/src/voice.js) · [Browser test](https://github.com/tmy5235/Trading/blob/a61780f2bbd06b409594f5491b485a5d3f7ff2f2/frontend/tests/voice_start_smoke.mjs) · [Evidence log](https://github.com/tmy5235/Trading/blob/a61780f2bbd06b409594f5491b485a5d3f7ff2f2/docs/evidence-log.md)
+
+## Verification and limits
+
+I verified the submitted application commit in a fresh, detached Git checkout with no project key or recording database. I reused the existing Python environment and installed frontend packages. All **53 Python tests**, **five voice lifecycle tests**, the **production build** and the **backtest, workstation and classroom browser suites** passed. Git reported a clean checkout after the tests.
+
+Controlled tests covered invalid model choices, unavailable providers, reviewer vetoes, duplicate orders, expiring decisions, microphone denial and audio-session failures. The offline automation test exercised buy, sell and close in a disposable account using a prescribed sequence, ending at $1,025 cash and zero shares. Live automation requires its initiating tab to remain open. A complete automatic run combining a newly arriving live market candle, both live models and a resulting paper fill remains unverified. [Verification log](https://github.com/tmy5235/Trading/blob/a61780f2bbd06b409594f5491b485a5d3f7ff2f2/docs/verification.md) · [Setup and smoke tests](https://github.com/tmy5235/Trading/blob/a61780f2bbd06b409594f5491b485a5d3f7ff2f2/README.md) · [AI-use disclosure](https://github.com/tmy5235/Trading/blob/a61780f2bbd06b409594f5491b485a5d3f7ff2f2/AI-USE.md)

@@ -107,3 +107,5 @@ The student can now show the example, live chart chat and voice in a single tab 
 ## Part 4.3 final submission
 
 The student recorded the combined demonstration and chose to share it in the Canvas submission comment. The public repository URL was verified anonymously. The root report now covers Part 4.3. The previous 4.2 report remains in Git history. Use two revisions: the application with its supporting evidence, followed by the Canvas report that pins that application and records its clean-checkout results. The final handoff should identify the verified application revision and report path. The video has not been independently inspected.
+
+Application commit `a61780f2bbd06b409594f5491b485a5d3f7ff2f2` passed the clean-checkout procedure, with the frontend build, 53 Python tests, five voice tests and all three local browser suites passing. The root report pins that exact commit and its supporting GitHub documents. The student plans to provide the recording in the Canvas comment. The assignment explicitly asks for its accessible link in the Markdown file.
